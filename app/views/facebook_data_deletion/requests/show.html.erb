@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title><%= t("facebook_data_deletion.status.title") %></title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; color: #222; }
+      code { background: #f2f2f2; padding: 0.1rem 0.3rem; border-radius: 3px; }
+    </style>
+  </head>
+  <body>
+    <h1><%= t("facebook_data_deletion.status.title") %></h1>
+    <p><%= t("facebook_data_deletion.status.confirmation_code") %> <code><%= @code %></code></p>
+    <p><%= @message %></p>
+    <% if @decline_reason.present? %>
+      <p><%= t("facebook_data_deletion.status.decline_reason") %> <%= @decline_reason %></p>
+    <% end %>
+  </body>
+</html>

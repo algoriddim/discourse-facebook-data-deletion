@@ -1,0 +1,41 @@
+en:
+  site_settings:
+    facebook_data_deletion_enabled: "Enable the Facebook Data Deletion Request Callback at /facebook/data-deletion-request. Requests are verified with {{setting:facebook_app_secret}}, which must be set first."
+  facebook_data_deletion:
+    errors:
+      app_secret_missing: "Set the Facebook app secret before enabling the Facebook Data Deletion Request Callback."
+    status:
+      title: "Data deletion request"
+      confirmation_code: "Confirmation code:"
+      unknown_code: "We could not find a deletion request with this confirmation code."
+      pending: "Your request has been received and is being processed."
+      completed: "Your data has been deleted from %{site_name}."
+      not_found: "No forum account is linked to your Facebook login, so there is no data to delete."
+      needs_review: "Your request has been received and will be processed manually by our team."
+      declined: "We reviewed your request and did not delete your data."
+      decline_reason: "Reason:"
+    admin_pm:
+      title: "Facebook data deletion request for staff account %{username} needs review"
+      body: |
+        Meta sent a data deletion request for the Facebook login of [%{username}](%{user_url}). This is a staff account, so it was **not** deleted automatically.
+
+        Deletion request: #%{id}
+
+        Decide whether the account should be deleted. To remove its staff rights, anonymize it and complete the request, run this on the server:
+
+        ```
+        rake "facebook_data_deletion:resolve[%{id}]"
+        ```
+
+        If the account must be kept, decline the request instead. Meta requires a reason, which is shown to the user on the request's status page:
+
+        ```
+        REASON="Explain why the data is kept" rake "facebook_data_deletion:decline[%{id}]"
+        ```
+
+        To list every request that is waiting for review, run `rake facebook_data_deletion:needs_review`.
+  dashboard:
+    problem:
+      facebook_data_deletion_needs_review:
+        one: "A Facebook data deletion request for a staff account needs review. Run `rake facebook_data_deletion:needs_review` on the server to see it."
+        other: "%{count} Facebook data deletion requests for staff accounts need review. Run `rake facebook_data_deletion:needs_review` on the server to see them."

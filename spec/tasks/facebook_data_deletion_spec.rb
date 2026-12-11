@@ -110,4 +110,39 @@ RSpec.describe "facebook_data_deletion rake tasks" do
       )
     end
   end
+
+  describe "facebook_data_deletion:stuck" do
+    it "lists requests that have been pending for more than an hour" do
+      stuck = Fabricate(:facebook_data_deletion_request, created_at: 2.hours.ago)
+
+      output = capture_stdout { Rake::Task["facebook_data_deletion:stuck"].invoke }
+
+      expect(output).to include("##{stuck.id}")
+      expect(output).not_to include("##{deletion_request.id}")
+      expect(output).not_to include(stuck.facebook_uid)
+    end
+
+    it "says when nothing is stuck" do
+      output = capture_stdout { Rake::Task["facebook_data_deletion:stuck"].invoke }
+
+      expect(output).to include("No Facebook data deletion requests are stuck.")
+    end
+  end
+
+  describe "facebook_data_deletion:retry" do
+    it "processes a pending request" do
+      stuck = Fabricate(:facebook_data_deletion_request, created_at: 2.hours.ago)
+
+      output = capture_stdout { Rake::Task["facebook_data_deletion:retry"].invoke(stuck.id) }
+
+      expect(output).to include("Deletion request ##{stuck.id} processed, status: not_found.")
+      expect(stuck.reload.status).to eq(FacebookDataDeletion::DeletionRequest::STATUS_NOT_FOUND)
+    end
+
+    it "refuses a request that is not pending" do
+      expect {
+        Rake::Task["facebook_data_deletion:retry"].invoke(deletion_request.id)
+      }.to raise_error(SystemExit).and output(/only pending requests can be retried/).to_stderr
+    end
+  end
 end

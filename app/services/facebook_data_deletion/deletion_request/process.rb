@@ -1,8 +1,16 @@
 # frozen_string_literal: true
 
 module ::FacebookDataDeletion
+  # Handles a deletion request from Meta for the forum account linked to the Facebook user ID:
+  #
+  # - The account can still be logged in to without Facebook (password, passkey or another
+  #   login provider): only the Facebook login and the profile picture it brought are removed.
+  # - Facebook is the only way to log in: a regular account is anonymized, a staff account is
+  #   flagged for an admin to review.
   class DeletionRequest::Process
     include Service::Base
+
+    FACEBOOK_PICTURE_HOST = /(\A|\.)(facebook\.com|fbcdn\.net|fbsbx\.com)\z/i
 
     params do
       attribute :deletion_request_id, :integer
@@ -15,20 +23,30 @@ module ::FacebookDataDeletion
       policy :pending
       model :facebook_login, optional: true
       model :linked_user, optional: true
+      # Decided once up front: removing the Facebook login changes the account's login methods.
+      step :choose_outcome
 
       only_if :without_linked_user do
         only_if(:orphaned_facebook_login) { step :remove_orphaned_facebook_login }
         step :mark_not_found
       end
 
-      only_if :linked_staff_user do
+      only_if :keeps_account do
+        transaction do
+          step :remove_facebook_picture
+          step :remove_facebook_login
+          step :mark_facebook_login_removed
+        end
+      end
+
+      only_if :needs_review do
         transaction do
           step :flag_for_review
           step :notify_admins
         end
       end
 
-      only_if :linked_regular_user do
+      only_if :anonymizes_account do
         transaction do
           step :anonymize_user
           step :mark_completed
@@ -56,8 +74,43 @@ module ::FacebookDataDeletion
       facebook_login&.user
     end
 
-    def without_linked_user(linked_user:)
-      linked_user.nil?
+    def choose_outcome(linked_user:)
+      context[:outcome] = if linked_user.nil?
+        :not_found
+      elsif other_login_method?(linked_user)
+        :keep_account
+      elsif linked_user.staff?
+        :needs_review
+      else
+        :anonymize
+      end
+    end
+
+    # Every account can reset its password by email, so that doesn't count as another way to log
+    # in: otherwise no account would ever be anonymized. Only methods the site has enabled count.
+    def other_login_method?(user)
+      return true if SiteSetting.enable_local_logins && user.has_password?
+      return true if SiteSetting.enable_passkeys && user.passkey_credential_ids.any?
+
+      other_providers =
+        Discourse.enabled_authenticators.map(&:name) - [DeletionRequest::FACEBOOK_PROVIDER_NAME]
+      user.user_associated_accounts.where(provider_name: other_providers).exists?
+    end
+
+    def without_linked_user(outcome:)
+      outcome == :not_found
+    end
+
+    def keeps_account(outcome:)
+      outcome == :keep_account
+    end
+
+    def needs_review(outcome:)
+      outcome == :needs_review
+    end
+
+    def anonymizes_account(outcome:)
+      outcome == :anonymize
     end
 
     def orphaned_facebook_login(facebook_login:)
@@ -76,9 +129,48 @@ module ::FacebookDataDeletion
       )
     end
 
-    def linked_staff_user(linked_user:)
-      return unless linked_user
-      linked_user.staff?
+    # The Facebook picture is either the Facebook login's own avatar upload, or, for pictures
+    # imported before Discourse stored avatars on the login, a custom avatar downloaded from
+    # Facebook. Both are cleared; the account falls back to the default avatar. The email address
+    # is kept: the account needs it, and it is the person's own address.
+    def remove_facebook_picture(linked_user:, facebook_login:)
+      linked_user.with_lock do
+        avatar = linked_user.user_avatar
+        picture_ids = [facebook_login.avatar_upload_id]
+        picture_ids << avatar.custom_upload_id if facebook_picture?(avatar&.custom_upload)
+        if facebook_picture?(linked_user.uploaded_avatar)
+          picture_ids << linked_user.uploaded_avatar_id
+        end
+        picture_ids = picture_ids.compact
+
+        if avatar && picture_ids.include?(avatar.custom_upload_id)
+          avatar.update!(custom_upload_id: nil)
+        end
+        if picture_ids.include?(linked_user.uploaded_avatar_id)
+          linked_user.update!(uploaded_avatar_id: nil)
+        end
+      end
+    end
+
+    def facebook_picture?(upload)
+      host = upload&.origin.present? && URI.parse(upload.origin).host
+      host.present? && FACEBOOK_PICTURE_HOST.match?(host)
+    rescue URI::InvalidURIError
+      false
+    end
+
+    # Deletes the Facebook user ID and the name, email and picture URL Facebook sent at login.
+    def remove_facebook_login(facebook_login:)
+      facebook_login.destroy!
+    end
+
+    def mark_facebook_login_removed(deletion_request:, linked_user:)
+      deletion_request.update!(
+        status: DeletionRequest::STATUS_FACEBOOK_LOGIN_REMOVED,
+        user: linked_user,
+        processed_at: Time.zone.now,
+        facebook_uid: nil,
+      )
     end
 
     # Staff accounts are never anonymized automatically; an admin has to handle these.
@@ -113,11 +205,6 @@ module ::FacebookDataDeletion
         target_group_names: [Group[:admins].name],
         skip_validations: true,
       )
-    end
-
-    def linked_regular_user(linked_user:)
-      return unless linked_user
-      !linked_user.staff?
     end
 
     # UserAnonymizer also removes the Facebook login, after collecting its email for cleanup.

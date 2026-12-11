@@ -41,4 +41,18 @@ RSpec.describe FacebookDataDeletion::DeletionRequest do
       expect(described_class.needs_review).to contain_exactly(flagged)
     end
   end
+
+  describe ".stuck" do
+    it "returns only requests that have been pending for more than an hour" do
+      stuck = Fabricate(:facebook_data_deletion_request, created_at: 61.minutes.ago)
+      Fabricate(:facebook_data_deletion_request, created_at: 59.minutes.ago)
+      Fabricate(
+        :facebook_data_deletion_request,
+        status: described_class::STATUS_NEEDS_REVIEW,
+        created_at: 2.hours.ago,
+      )
+
+      expect(described_class.stuck).to contain_exactly(stuck)
+    end
+  end
 end

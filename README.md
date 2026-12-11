@@ -5,12 +5,13 @@ A Discourse plugin that handles Meta's
 for forums that offer Facebook login.
 
 When someone removes your Facebook app and asks for their data to be deleted, Meta sends a request
-to your forum. This plugin verifies the request, anonymizes the linked forum account, and gives the
-person a status page where they can check the result.
+to your forum. This plugin verifies the request, removes the person's Facebook data from the linked
+forum account, and gives the person a status page where they can check the result. If Facebook was
+the only way to log in to the account, the account is anonymized.
 
 ## Requirements
 
-- Discourse `2026.11.0-latest` or newer.
+- Discourse `2026.10.0` or newer.
 - Facebook login already set up on the forum (`enable_facebook_logins`, `facebook_app_id` and
   `facebook_app_secret`). The plugin verifies Meta's requests with `facebook_app_secret`.
 
@@ -23,12 +24,15 @@ person a status page where they can check the result.
 2. Rebuild the container with `./launcher rebuild app`. This also creates the plugin's database table.
 3. In **Admin → Settings**, enable `facebook_data_deletion_enabled`. It can't be turned on while
    `facebook_app_secret` is empty.
-4. In your app's settings on the [Meta developer dashboard](https://developers.facebook.com/apps/),
-   set the **Data Deletion Callback URL** to:
+4. On the [Meta developer dashboard](https://developers.facebook.com/apps/), open the app whose ID
+   is in `facebook_app_id` and set its **Data Deletion Callback URL** to:
 
    ```text
    https://<your-forum>/facebook/data-deletion-request
    ```
+
+   It has to be the same app the forum uses for Facebook login: Facebook user IDs differ from app
+   to app, so requests from any other app would never match a forum account.
 
 ## What happens to a request
 
@@ -36,17 +40,42 @@ Meta sends a signed request to `POST /facebook/data-deletion-request`. The plugi
 stores the request, and replies with a confirmation code and a status URL, which Meta passes on to
 the person. The deletion itself runs in a background job a few seconds later.
 
-The job looks for a forum account with a Facebook login matching the request:
+The job looks for a forum account with a Facebook login matching the request, and checks whether
+the account can be logged in to without Facebook:
 
 | Situation | What the plugin does | Status |
 | --- | --- | --- |
-| A regular account is linked | Anonymizes the account | `completed` |
-| A staff account (admin or moderator) is linked | Changes nothing and alerts the admins (see [Requests that need review](#requests-that-need-review)) | `needs_review` |
+| The account can be logged in to another way | Removes the Facebook login and the Facebook profile picture, and keeps the account (see [Removing the Facebook login](#removing-the-facebook-login)) | `facebook_login_removed` |
+| Facebook is the only way to log in to a regular account | Anonymizes the account | `completed` |
+| Facebook is the only way to log in to a staff account (admin or moderator) | Changes nothing and alerts the admins (see [Requests that need review](#requests-that-need-review)) | `needs_review` |
 | No account is linked | Nothing to delete. A leftover Facebook login without an account is removed. | `not_found` |
 | An admin kept the account after review | Nothing is deleted, and the admin's reason is shown to the person | `declined` |
 
+These count as other ways to log in, as long as the site has them enabled:
+
+- a password (`enable_local_logins`),
+- a passkey (`enable_passkeys`),
+- another login provider, such as Google or Apple.
+
+Resetting the password by email doesn't count. Every account can do that, so if it counted, no account
+would ever be anonymized.
+
 The person can follow the request at `https://<your-forum>/facebook/data-deletion-request/<confirmation code>`.
 The page needs no login and shows a short explanation of the current status.
+
+### Removing the Facebook login
+
+When the account can be logged in to another way, the plugin keeps it and removes what came from
+Facebook:
+
+- **Removed:** the Facebook login, which holds the Facebook user ID and the name, email address and
+  picture URL Facebook sent, and the profile picture downloaded from Facebook. If that picture was the
+  account's avatar, the account gets the default avatar.
+- **Kept:** everything else, including the account's email address (even if it first came from
+  Facebook, the account needs it and it is the person's own address), name, username, posts and other
+  logins.
+
+Staff accounts are handled the same way, without a review.
 
 ### What anonymizing an account does
 
@@ -64,7 +93,8 @@ as deleting posts, you have to do that separately.
 
 ## Requests that need review
 
-Staff accounts are never changed automatically. When a request for one arrives:
+Staff accounts are never anonymized automatically. When a request arrives for a staff account that
+can only be logged in to with Facebook:
 
 - the **admins group gets a private message** with the details and the commands below, and
 - the **admin dashboard shows a warning** until every waiting request is handled.
@@ -84,11 +114,24 @@ REASON="Explain why the data is kept" rake "facebook_data_deletion:decline[ID]"
 
 Meta requires a justification whenever a deletion is refused, so `decline` only works with a reason.
 
+## Requests that are stuck
+
+A request is processed a few seconds after it arrives. If it is still `pending` an hour later, the
+background job failed, and the **admin dashboard shows a warning**. Inside the container:
+
+```bash
+# list the stuck requests
+rake facebook_data_deletion:stuck
+
+# process one again in the foreground, which shows the error if it fails again
+rake "facebook_data_deletion:retry[ID]"
+```
+
 ## Privacy
 
 - Requests are stored in the `facebook_data_deletion_requests` table.
 - The Facebook user ID is Meta Platform Data, so the plugin clears it from the request as soon as
-  the request is finished (`completed`, `not_found` or `declined`). Requests waiting for review keep
+  the request is finished (`completed`, `facebook_login_removed`, `not_found` or `declined`). Requests waiting for review keep
   it until an admin handles them.
 - The Facebook user ID never appears in the log or in the admin message. Each processed request is
   logged as `[facebook-data-deletion] deletion_request_id=... user_id=... status=...`.
@@ -101,6 +144,9 @@ Meta requires a justification whenever a deletion is refused, so `decline` only 
    send a deletion request.
 3. Open the status link Facebook shows you. After a few seconds it should say the data was deleted,
    and the forum account should be anonymized.
+4. Repeat with another test account that also has a password on the forum. This time the status page
+   should say the account was kept, and the account should still work with its password but no longer
+   show a Facebook login or the Facebook profile picture.
 
 Meta has to reach your forum over HTTPS, so do this on a staging forum or through a tunnel.
 
@@ -127,12 +173,15 @@ SIG=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "$SECRET" -binary | ba
 curl -X POST http://localhost:3000/facebook/data-deletion-request --data-urlencode "signed_request=$SIG.$PAYLOAD"
 ```
 
-The response contains the status URL. To test the `completed` and `needs_review` cases, first link a
-forum account to the Facebook user ID in `bin/rails c`:
+The response contains the status URL. To test the other cases, first link a forum account to the
+Facebook user ID in `bin/rails c`:
 
 ```ruby
 UserAssociatedAccount.create!(provider_name: "facebook", provider_uid: "1234567890", user: User.find_by(username: "someone"))
 ```
+
+An account with a password ends as `facebook_login_removed`. To get `completed` (or `needs_review`
+for a staff account), remove the password first with `User.find_by(username: "someone").user_password.destroy!`.
 
 ## License
 

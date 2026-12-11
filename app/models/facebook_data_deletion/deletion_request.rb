@@ -6,12 +6,14 @@ module ::FacebookDataDeletion
 
     STATUS_PENDING = "pending"
     STATUS_COMPLETED = "completed"
+    STATUS_FACEBOOK_LOGIN_REMOVED = "facebook_login_removed"
     STATUS_NOT_FOUND = "not_found"
     STATUS_NEEDS_REVIEW = "needs_review"
     STATUS_DECLINED = "declined"
     STATUSES = [
       STATUS_PENDING,
       STATUS_COMPLETED,
+      STATUS_FACEBOOK_LOGIN_REMOVED,
       STATUS_NOT_FOUND,
       STATUS_NEEDS_REVIEW,
       STATUS_DECLINED,
@@ -19,6 +21,8 @@ module ::FacebookDataDeletion
 
     CONFIRMATION_CODE_LENGTH = 20
     DECLINE_REASON_MAX_LENGTH = 1000
+    # Processing normally takes seconds; a request still pending after this long has failed.
+    STUCK_AFTER = 1.hour
     FACEBOOK_PROVIDER_NAME = "facebook"
 
     belongs_to :user, optional: true
@@ -38,6 +42,7 @@ module ::FacebookDataDeletion
     before_validation :generate_confirmation_code, on: :create
 
     scope :needs_review, -> { where(status: STATUS_NEEDS_REVIEW) }
+    scope :stuck, -> { where(status: STATUS_PENDING).where(created_at: ...STUCK_AFTER.ago) }
 
     def pending?
       status == STATUS_PENDING

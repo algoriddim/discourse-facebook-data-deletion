@@ -77,6 +77,19 @@ RSpec.describe FacebookDataDeletion::RequestsController do
       expect(response.body).to include("Your data has been deleted from #{SiteSetting.title}.")
     end
 
+    it "tells the person their account was kept when only the Facebook login was removed" do
+      deletion_request =
+        Fabricate(
+          :facebook_data_deletion_request,
+          status: FacebookDataDeletion::DeletionRequest::STATUS_FACEBOOK_LOGIN_REMOVED,
+        )
+
+      get "/facebook/data-deletion-request/#{deletion_request.confirmation_code}"
+
+      expect(response.status).to eq(200)
+      expect(response.body).to include("You can still log in to your account without Facebook.")
+    end
+
     it "shows the reason of a declined request, escaped" do
       deletion_request =
         Fabricate(

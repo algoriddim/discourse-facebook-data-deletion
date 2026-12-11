@@ -74,3 +74,38 @@ task "facebook_data_deletion:decline", [:id] => :environment do |_, args|
     on_failure { abort "Could not decline deletion request ##{args[:id]}." }
   end
 end
+
+desc "Lists Facebook data deletion requests that are still pending because processing failed"
+task "facebook_data_deletion:stuck" => :environment do
+  requests = FacebookDataDeletion::DeletionRequest.stuck.order(:id)
+
+  if requests.empty?
+    puts "No Facebook data deletion requests are stuck."
+    next
+  end
+
+  requests.each { |request| puts "##{request.id}  requested #{request.created_at}" }
+  puts
+  puts "Process one again (errors are shown here):  rake \"facebook_data_deletion:retry[ID]\""
+end
+
+desc "Processes a pending Facebook data deletion request again, in the foreground"
+task "facebook_data_deletion:retry", [:id] => :environment do |_, args|
+  FacebookDataDeletion::DeletionRequest::Process.call(params: { deletion_request_id: args[:id] }) do
+    on_success do |deletion_request:|
+      puts "Deletion request ##{deletion_request.id} processed, status: #{deletion_request.status}."
+    end
+    on_failed_contract do
+      abort "Usage: rake \"facebook_data_deletion:retry[ID]\" (list IDs with rake facebook_data_deletion:stuck)"
+    end
+    on_model_not_found(:deletion_request) { abort "No deletion request with id #{args[:id]}." }
+    on_failed_policy(:pending) do
+      request = FacebookDataDeletion::DeletionRequest.find(args[:id])
+      abort "Deletion request ##{request.id} has status #{request.status}, only pending requests can be retried."
+    end
+    on_lock_not_acquired do
+      abort "Deletion request ##{args[:id]} is being processed right now, try again."
+    end
+    on_failure { abort "Could not process deletion request ##{args[:id]}." }
+  end
+end

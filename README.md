@@ -75,6 +75,25 @@ Facebook:
   Facebook, the account needs it and it is the person's own address), name, username, posts and other
   logins.
 
+The bio, location and website aren't touched, because current Discourse doesn't fill them from
+Facebook. Only an optional setting, off by default, did, and Discourse 2.0 (2018) removed it. Since
+Discourse 2.2, Discourse asks Facebook for nothing but the name, email address and picture.
+
+If your forum turned that setting on before Discourse 2.0, some bios, locations and websites may
+still hold data from Facebook. The plugin can't tell those apart from what people typed in
+themselves: when Discourse 2.2 moved the old Facebook data, it kept only the name and email address.
+To check the setting, run this in the Rails console. `["t"]` means it was on. An empty result means
+it was off when Discourse removed it, which usually means it was never turned on.
+
+```ruby
+DB.query_single("SELECT value FROM site_settings WHERE name = 'facebook_request_extra_profile_details'")
+```
+
+The plugin unlinks the Facebook profile picture from the account but doesn't delete the file itself.
+Discourse's hourly `CleanUpUploads` job deletes it once nothing uses it, as long as `clean_up_uploads`
+is on (the default). With S3 storage, Discourse first moves the file to the bucket's `tombstone/`
+folder and deletes it after `purge_deleted_uploads_grace_period_days` (30 by default).
+
 Staff accounts are handled the same way, without a review.
 
 ### What anonymizing an account does

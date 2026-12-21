@@ -5,7 +5,7 @@
 # version: 0.1.0
 # authors: Algoriddim
 # url: https://github.com/algoriddim/discourse-facebook-data-deletion
-# required_version: 2026.11.0-latest
+# required_version: 2026.10.0
 
 enabled_site_setting :facebook_data_deletion_enabled
 
@@ -15,4 +15,7 @@ end
 
 require_relative "lib/facebook_data_deletion/engine"
 
-after_initialize { register_problem_check ProblemCheck::FacebookDataDeletionNeedsReview }
+after_initialize do
+  register_problem_check ProblemCheck::FacebookDataDeletionNeedsReview
+  register_problem_check ProblemCheck::FacebookDataDeletionStuck
+end
